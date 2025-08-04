@@ -1,0 +1,384 @@
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+
+class Character implements Serializable {
+    private final String name;
+    private double accountBalance;
+    private final Map<Product, Integer> ownedProducts;
+    private final boolean isMerchant;
+
+    public Character(String name, double accountBalance, boolean isMerchant) {
+        this.name = name;
+        this.accountBalance = accountBalance;
+        this.isMerchant = isMerchant;
+        this.ownedProducts = new HashMap<>();
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public double getAccountBalance() {
+        return accountBalance;
+    }
+
+    public Map<Product, Integer> getOwnedProducts() {
+        return ownedProducts;
+    }
+
+    public boolean isMerchant() {
+        return isMerchant;
+    }
+
+    public void buyProduct(Product product) {
+        if (accountBalance >= product.getCost()) {
+            accountBalance -= product.getCost();
+            ownedProducts.put(product, ownedProducts.getOrDefault(product, 0) + 1);
+            System.out.println(name + " bought " + product.getName() + " for $" + product.getCost());
+        } else {
+            System.out.println(name + " doesn't have enough balance to buy " + product.getName());
+        }
+    }
+
+    public void sellProduct(Character buyer, Product product) {
+        if (ownedProducts.containsKey(product) && ownedProducts.get(product) > 0) {
+            double productCost = product.getCost();
+            if (buyer.getAccountBalance() >= productCost) {
+                buyer.modifyBalance(-productCost);
+                buyer.buyProduct(product);
+                double halfPrice = productCost / 2;
+                RPGExchangeSystem.getBankCharacter().modifyBalance(halfPrice);
+                this.modifyBalance(halfPrice);
+                System.out.println(name + " sold " + product.getName() + " to " + buyer.getName() +
+                        ". Half ($" + halfPrice + ") went to the Bank.");
+                ownedProducts.put(product, ownedProducts.get(product) - 1);
+                if (ownedProducts.get(product) == 0) {
+                    ownedProducts.remove(product);
+                }
+            } else {
+                System.out.println(buyer.getName() + " doesn't have enough balance to buy " + product.getName());
+            }
+        } else {
+            System.out.println(name + " doesn't own " + product.getName());
+        }
+    }
+
+    public void modifyBalance(double amount) {
+        accountBalance += amount;
+        if (accountBalance < 0) {
+            accountBalance = 0;
+        }
+    }
+
+    public void randomCoinChange() {
+        double randomAmount = ThreadLocalRandom.current().nextDouble(-50, 50);
+        modifyBalance(randomAmount);
+        System.out.println(name + "'s balance changed by $" + String.format("%.2f", randomAmount));
+    }
+}
+
+class Product implements Serializable {
+    private String name;
+    private double cost;
+
+    public Product(String name, double cost) {
+        this.name = name;
+        this.cost = cost;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public double getCost() {
+        return cost;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        Product product = (Product) o;
+        return Double.compare(product.cost, cost) == 0 && Objects.equals(name, product.name);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(name, cost);
+    }
+}
+
+public class RPGExchangeSystem {
+    private static final String CHARACTERS_FILE = "characters.dat";
+    private static final String PRODUCTS_FILE = "products.dat";
+    private static final String BANK_NAME = "Bank";
+
+    private static List<Character> characters = new ArrayList<>();
+    private static List<Product> availableProducts = new ArrayList<>();
+    private static Character bank;
+    private static Scanner scanner = new Scanner(System.in);
+
+    @SuppressWarnings("unchecked")
+    public static void loadState() {
+        try (ObjectInputStream charIn = new ObjectInputStream(new FileInputStream(CHARACTERS_FILE));
+             ObjectInputStream prodIn = new ObjectInputStream(new FileInputStream(PRODUCTS_FILE))) {
+            characters = (List<Character>) charIn.readObject();
+            availableProducts = (List<Product>) prodIn.readObject();
+        } catch (FileNotFoundException e) {
+            System.out.println("No previous data found. Starting fresh.");
+        } catch (IOException | ClassNotFoundException e) {
+            e.printStackTrace();
+        }
+
+        bank = characters.stream().filter(c -> c.getName().equals(BANK_NAME)).findFirst()
+                .orElseGet(() -> {
+                    Character bankChar = new Character(BANK_NAME, 0, false);
+                    characters.add(bankChar);
+                    return bankChar;
+                });
+    }
+
+    public static void saveState() {
+        try (ObjectOutputStream charOut = new ObjectOutputStream(new FileOutputStream(CHARACTERS_FILE));
+             ObjectOutputStream prodOut = new ObjectOutputStream(new FileOutputStream(PRODUCTS_FILE))) {
+            charOut.writeObject(characters);
+            prodOut.writeObject(availableProducts);
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public static Character getBankCharacter() {
+        return bank;
+    }
+
+    public static void addCharacter() {
+        System.out.print("Enter character name: ");
+        String name = scanner.nextLine();
+        System.out.print("Enter initial balance: $");
+        double balance = scanner.nextDouble();
+        scanner.nextLine();
+        System.out.print("Is this character a merchant? (yes/no): ");
+        boolean isMerchant = scanner.nextLine().equalsIgnoreCase("yes");
+
+        Character character = new Character(name, balance, isMerchant);
+        characters.add(character);
+        System.out.println("Character " + name + " added with initial balance $" + balance);
+
+        if (isMerchant) {
+            if (availableProducts.isEmpty()) {
+                System.out.println("No products available to assign to the merchant.");
+            } else {
+                System.out.println("Assign products for " + name + " to sell:");
+                for (int i = 0; i < availableProducts.size(); i++) {
+                    System.out.println((i + 1) + ". " + availableProducts.get(i).getName() + " ($"
+                            + availableProducts.get(i).getCost() + ")");
+                }
+                while (true) {
+                    System.out.print("Select product to assign (0 to finish): ");
+                    int productIndex = scanner.nextInt();
+                    scanner.nextLine();
+
+                    if (productIndex == 0) {
+                        break;
+                    }
+
+                    Product selectedProduct = availableProducts.get(productIndex - 1);
+                    System.out.print("Enter quantity for " + selectedProduct.getName() + ": ");
+                    int quantity = scanner.nextInt();
+                    scanner.nextLine();
+
+                    character.getOwnedProducts().put(selectedProduct, quantity);
+                    System.out.println("Assigned " + quantity + " of " + selectedProduct.getName() + " to " + name);
+                }
+            }
+        }
+    }
+
+    public static void addProduct() {
+        System.out.print("Enter product name: ");
+        String name = scanner.nextLine();
+        System.out.print("Enter product cost: $");
+        double cost = scanner.nextDouble();
+        scanner.nextLine();
+        
+        Product product = new Product(name, cost);
+        availableProducts.add(product);
+        
+        System.out.println("Product " + name + " added with a cost of $" + cost);
+    }
+
+    public static void buyProduct() {
+        if (availableProducts.isEmpty()) {
+            System.out.println("No products available to buy.");
+            return;
+        }
+
+        System.out.println("Available Characters:");
+        for (int i = 0; i < characters.size(); i++) {
+            if (!characters.get(i).isMerchant()) {
+                System.out.println((i + 1) + ". " + characters.get(i).getName());
+            }
+        }
+        System.out.print("Select character: ");
+        int charIndex = scanner.nextInt();
+        scanner.nextLine();
+        Character buyer = characters.get(charIndex - 1);
+
+        System.out.println("Available Products:");
+        for (int i = 0; i < availableProducts.size(); i++) {
+            Product product = availableProducts.get(i);
+            System.out.println((i + 1) + ". " + product.getName() + " ($" + product.getCost() + ")");
+        }
+
+        System.out.print("Select product: ");
+        int prodIndex = scanner.nextInt();
+        scanner.nextLine();
+        Product product = availableProducts.get(prodIndex - 1);
+
+        buyer.buyProduct(product);
+    }
+
+    public static void deleteCharacter() {
+        System.out.println("Available Characters:");
+        for (int i = 0; i < characters.size(); i++) {
+            System.out.println((i + 1) + ". " + characters.get(i).getName());
+        }
+        System.out.print("Select character to delete: ");
+        int charIndex = scanner.nextInt();
+        scanner.nextLine();
+
+        Character characterToDelete = characters.get(charIndex - 1);
+        
+        if (characterToDelete.getName().equals(BANK_NAME)) {
+            System.out.println("The Bank character cannot be deleted.");
+        } else {
+            characters.remove(characterToDelete);
+            System.out.println("Character " + characterToDelete.getName() + " has been deleted.");
+        }
+    }
+
+    public static void giftCoins() {
+        if (characters.isEmpty()) {
+            System.out.println("No characters available for gifting coins.");
+            return;
+        }
+
+        System.out.println("Available Characters:");
+        for (int i = 0; i < characters.size(); i++) {
+            System.out.println((i + 1) + ". " + characters.get(i).getName());
+        }
+
+        System.out.print("Select the character to send coins from: ");
+        int senderIndex = scanner.nextInt();
+        scanner.nextLine();
+        Character sender = characters.get(senderIndex - 1);
+
+        System.out.print("Select the character to gift coins to: ");
+        int receiverIndex = scanner.nextInt();
+        scanner.nextLine();
+        Character receiver = characters.get(receiverIndex - 1);
+
+        if (sender.equals(receiver)) {
+            System.out.println("Sender and receiver cannot be the same.");
+            return;
+        }
+
+        System.out.print("Enter the amount of coins to gift: ");
+        double amount = scanner.nextDouble();
+        scanner.nextLine();
+
+        if (sender.getAccountBalance() >= amount && amount > 0) {
+            sender.modifyBalance(-amount);
+            receiver.modifyBalance(amount);
+            System.out.println(sender.getName() + " gifted $" + amount + " to " + receiver.getName());
+        } else {
+            System.out.println("Transaction failed. Check the balance or amount.");
+        }
+    }
+
+    public static void printCharacterStatus() {
+        System.out.println("Available Characters:");
+        for (Character character : characters) {
+            System.out.println("Name: " + character.getName() + ", Balance: $" + character.getAccountBalance());
+            if (!character.getOwnedProducts().isEmpty()) {
+                System.out.println("Owned Products:");
+                for (Map.Entry<Product, Integer> entry : character.getOwnedProducts().entrySet()) {
+                    System.out.println(" - " + entry.getKey().getName() + " (Quantity: " + entry.getValue() + ")");
+                }
+            }
+        }
+    }
+
+    public static void main(String[] args) {
+        loadState();
+
+        while (true) {
+            System.out.println("\n1. Add Character");
+            System.out.println("2. Add Product");
+            System.out.println("3. Buy Product");
+            System.out.println("4. Sell Product");
+            System.out.println("5. Delete Character");
+            System.out.println("6. Gift Coins");
+            System.out.println("7. Print Character Status");
+            System.out.println("8. Random Coin Change");
+            System.out.println("9. Save & Exit");
+            System.out.print("Choose an option: ");
+            int option = scanner.nextInt();
+            scanner.nextLine();
+
+            switch (option) {
+                case 1:
+                    addCharacter();
+                    break;
+                case 2:
+                    addProduct();
+                    break;
+                case 3:
+                    buyProduct();
+                    break;
+                case 4:
+                    System.out.println("Select the merchant:");
+                    printCharacterStatus();
+                    int merchantIndex = scanner.nextInt();
+                    scanner.nextLine();
+                    Character merchant = characters.get(merchantIndex - 1);
+                    if (merchant.isMerchant()) {
+                        System.out.println("Select the buyer:");
+                        printCharacterStatus();
+                        int buyerIndex = scanner.nextInt();
+                        scanner.nextLine();
+                        Character buyer = characters.get(buyerIndex - 1);
+                        System.out.println("Select product:");
+                        int productIndex = scanner.nextInt();
+                        Product productToSell = availableProducts.get(productIndex - 1);
+                        merchant.sellProduct(buyer, productToSell);
+                    } else {
+                        System.out.println("Selected character is not a merchant.");
+                    }
+                    break;
+                case 5:
+                    deleteCharacter();
+                    break;
+                case 6:
+                    giftCoins();
+                    break;
+                case 7:
+                    printCharacterStatus();
+                    break;
+                case 8:
+                    for (Character character : characters) {
+                        character.randomCoinChange();
+                    }
+                    break;
+                case 9:
+                    saveState();
+                    System.out.println("Game saved. Exiting...");
+                    return;
+                default:
+                    System.out.println("Invalid option. Try again.");
+            }
+        }
+    }
+}
